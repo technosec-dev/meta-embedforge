@@ -14,6 +14,7 @@ This layer provides the `embedforge` distribution configuration — a minimal, s
 - **Reproducible builds**: `BUILD_REPRODUCIBLE_BINARIES` enabled
 - **No Poky dependency**: Inherits from OE-Core's `defaultsetup.conf` directly
 - **No GUI**: Headless by default — templates add graphics features as needed
+- **Verified boot with U-Boot FIT signing**: when a build sets `UBOOT_SIGN_ENABLE`, U-Boot gets FIT signature support, and on Raspberry Pi the public key is also written into the board device trees the firmware hands U-Boot, since U-Boot there verifies against those and not its own (needs meta-raspberrypi and U-Boot 2023.01 or newer tools)
 
 ## Compatibility
 
