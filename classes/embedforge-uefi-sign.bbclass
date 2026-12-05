@@ -36,36 +36,50 @@ python __anonymous () {
     if bb.data.inherits_class('native', d) or bb.data.inherits_class('nativesdk', d) or bb.data.inherits_class('cross', d):
         return
     pn = d.getVar('PN') or ''
-    globs = ''
+    deployed = installed = ''
     if bb.data.inherits_class('kernel', d):
-        globs = d.getVar('KERNEL_IMAGETYPE') or ''
-    elif pn.startswith('systemd-boot'):
-        globs = 'systemd-boot*.efi'
-    elif pn.startswith('grub-efi'):
-        globs = 'grub-efi-boot*.efi'
-    if not globs:
+        imagetype = d.getVar('KERNEL_IMAGETYPE') or ''
+        deployed = imagetype
+        installed = '/boot/%s*' % imagetype if imagetype else ''
+    elif pn.startswith('systemd-boot') or pn.startswith('grub-efi'):
+        deployed = 'systemd-boot*.efi' if pn.startswith('systemd-boot') else 'grub-efi-boot*.efi'
+        installed = '%s/*.efi' % (d.getVar('EFI_FILES_PATH') or '/boot/EFI/BOOT')
+    if not deployed:
         return
-    d.setVar('EMBEDFORGE_UEFI_SIGN_GLOBS', globs)
+    # Both copies: the deploy directory's, which wic's bootimg-efi copies into
+    # the EFI system partition, and the installed one under /boot, which a
+    # layout built from the root filesystem's /boot copies instead. Each is
+    # signed once, from its unsigned original.
+    d.setVar('EMBEDFORGE_UEFI_SIGN_GLOBS', deployed)
+    d.setVar('EMBEDFORGE_UEFI_SIGN_INSTALLED', installed)
     d.appendVarFlag('do_deploy', 'postfuncs', ' embedforge_uefi_sign_deploy')
+    if installed:
+        d.appendVarFlag('do_install', 'postfuncs', ' embedforge_uefi_sign_install')
+        d.appendVarFlag('do_install', 'file-checksums', ' %s:%s' % (d.getVar('EMBEDFORGE_UEFI_CERT'), os.path.exists(d.getVar('EMBEDFORGE_UEFI_CERT'))))
     # Another certificate must give other bytes, not ones restored from the
     # shared state cache signed with the previous key.
     cert = d.getVar('EMBEDFORGE_UEFI_CERT')
     d.appendVarFlag('do_deploy', 'file-checksums', ' %s:%s' % (cert, os.path.exists(cert)))
 }
 
-embedforge_uefi_sign_deploy() {
+# embedforge_uefi_sign_files <dir> <patterns> <where>: sign every regular file
+# the patterns name under dir, once each, and check it against the db
+# certificate. Fails when nothing matched.
+embedforge_uefi_sign_files() {
+	dir="$1"; patterns="$2"; where="$3"
 	if [ ! -r "${EMBEDFORGE_UEFI_CERT}" ]; then
 		bbfatal "UEFI secure boot is enabled but ${EMBEDFORGE_UEFI_CERT} is missing, so nothing could be checked after signing"
 	fi
 	done_files=""
 	signed=0
-	for pattern in ${EMBEDFORGE_UEFI_SIGN_GLOBS}; do
-		for f in ${DEPLOYDIR}/$pattern; do
+	for pattern in $patterns; do
+		for f in $dir/$pattern; do
 			[ -e "$f" ] || continue
 			real=$(readlink -f "$f")
 			[ -f "$real" ] || continue
-			# The deploy directory names one file several times (versioned
-			# name and links); it is signed once.
+			# A directory names one file several times (versioned name and
+			# links); it is signed once. Signing a signed file again would add
+			# a second signature, not replace the first.
 			case " $done_files " in *" $real "*) continue ;; esac
 			done_files="$done_files $real"
 			if ! ${EMBEDFORGE_UEFI_SIGNER} "$real"; then
@@ -78,7 +92,15 @@ embedforge_uefi_sign_deploy() {
 		done
 	done
 	if [ "$signed" -eq 0 ]; then
-		bbfatal "${PN} deployed no EFI binary matching '${EMBEDFORGE_UEFI_SIGN_GLOBS}' to sign"
+		bbfatal "${PN} has no EFI binary matching '$patterns' in its $where to sign"
 	fi
-	bbnote "signed $signed EFI binary/binaries of ${PN} for UEFI secure boot"
+	bbnote "signed $signed EFI binary/binaries of ${PN} in its $where for UEFI secure boot"
+}
+
+embedforge_uefi_sign_deploy() {
+	embedforge_uefi_sign_files "${DEPLOYDIR}" "${EMBEDFORGE_UEFI_SIGN_GLOBS}" "deploy directory"
+}
+
+embedforge_uefi_sign_install() {
+	embedforge_uefi_sign_files "${D}" "${EMBEDFORGE_UEFI_SIGN_INSTALLED}" "installed files"
 }
