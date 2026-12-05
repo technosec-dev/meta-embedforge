@@ -35,14 +35,17 @@ python __anonymous () {
     import os
     if bb.data.inherits_class('native', d) or bb.data.inherits_class('nativesdk', d) or bb.data.inherits_class('cross', d):
         return
-    pn = d.getVar('PN') or ''
+    # The recipe's own name, matched exactly: systemd-bootconf, which only
+    # writes the loader's configuration, and systemd-bootchart share the
+    # prefix and make no EFI binary.
+    bpn = d.getVar('BPN') or ''
     deployed = installed = ''
     if bb.data.inherits_class('kernel', d):
         imagetype = d.getVar('KERNEL_IMAGETYPE') or ''
         deployed = imagetype
         installed = '/boot/%s*' % imagetype if imagetype else ''
-    elif pn.startswith('systemd-boot') or pn.startswith('grub-efi'):
-        deployed = 'systemd-boot*.efi' if pn.startswith('systemd-boot') else 'grub-efi-boot*.efi'
+    elif bpn in ('systemd-boot', 'grub-efi'):
+        deployed = 'systemd-boot*.efi' if bpn == 'systemd-boot' else 'grub-efi-boot*.efi'
         installed = '%s/*.efi' % (d.getVar('EFI_FILES_PATH') or '/boot/EFI/BOOT')
     if not deployed:
         return
